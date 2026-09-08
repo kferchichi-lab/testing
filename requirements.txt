@@ -1,0 +1,10 @@
+streamlit
+pandas
+plotly
+pytz
+requests
+PyJWT
+cryptography
+weasyprint
+pymupdf
+openpyxl
