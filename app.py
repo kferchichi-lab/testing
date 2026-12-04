@@ -648,9 +648,21 @@ def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference
 
     taux_global_txt = f"{taux_global:g}%"
 
+    entete_html = f"""
+        <div class="header">
+            <img src="{logo_url}"/>
+            <div class="header-texts">
+                <span class="header-title">Calendrier de contrôle réglementaire</span>
+                <span class="header-company">Tunisie Profilés d'Aluminium</span>
+                <span class="header-entite">DMTN - BT</span>
+            </div>
+        </div>
+        <p class="subtitle">Année : {annee_reference}</p>
+    """
+
     grille_html = ""
     if grille:
-        grille_html = (f"<div style='break-before:page;'><div class='charts-title'>Grille des contrôles — "
+        grille_html = (f"<div style='break-before:page;'>{entete_html}<div class='charts-title'>Grille des contrôles — "
                        f"{MOIS_FR[grille['mois']]} {grille['annee']}</div>"
                        f"{construire_grille_mensuelle(grille, pour_pdf=True)}</div>")
 
@@ -688,15 +700,7 @@ def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference
         .charts-right-title {{ font-size:9.5pt; font-weight:700; color:#0F172A; margin-bottom:4px; }}
     </style></head>
     <body>
-        <div class="header">
-            <img src="{logo_url}"/>
-            <div class="header-texts">
-                <span class="header-title">Calendrier de contrôle réglementaire</span>
-                <span class="header-company">Tunisie Profilés d'Aluminium</span>
-                <span class="header-entite">DMTN - BT</span>
-            </div>
-        </div>
-        <p class="subtitle">Année : {annee_reference}</p>
+        {entete_html}
         <table>
             <thead><tr>
                 <th>Sites</th><th>CI</th><th>Les installations</th><th>Nbr visite/An</th><th>Nbr jour</th>
@@ -1669,24 +1673,24 @@ def construire_grille_mensuelle(grille, pour_pdf=False):
     """Grille HTML du mois : installations en lignes, jours en colonnes."""
     annee, mois = grille["annee"], grille["mois"]
     jours = [datetime.date(annee, mois, j) for j in range(1, calendar.monthrange(annee, mois)[1] + 1)]
-    aujourd_hui = datetime.date.today()
     base = (f"border:1px solid #E2E8F0;text-align:center;padding:{'5px' if pour_pdf else '4px'} 0;"
-            f"font-size:{'7.5pt' if pour_pdf else '11px'};")
-    l_site, l_ins, l_nb = (38, 140, 34) if pour_pdf else (50, 170, 42)
+            f"font-size:{'8pt' if pour_pdf else '11px'};")
+    l_site, l_ins, l_nb = ("4.5%", "17%", "4.5%") if pour_pdf else ("50px", "170px", "42px")
+    l_jour = f"width:{74 / len(jours):.3f}%;" if pour_pdf else ""
+    hauteur = "height:13mm;vertical-align:middle;" if pour_pdf else ""
     largeur_min = "0" if pour_pdf else "1100px"
 
     def fond(d):
-        if d == aujourd_hui: return "#DBEAFE"
         return "#F1F5F9" if d.weekday() == 6 else "white"
 
     # En PDF, le style des tableaux de la page (bleu, gras) est remplacé par celui de la grille
     html = [f"<div style='overflow-x:auto;'><table style='border-collapse:collapse;width:100%;min-width:{largeur_min};table-layout:fixed;'>"]
     entete = f"{base}background:white;color:#334155;text-transform:none;"
-    html.append(f"<tr><th style='{entete}width:{l_site}px;'>Site</th><th style='{entete}width:{l_ins}px;'>Installation</th>"
-                f"<th style='{entete}width:{l_nb}px;'>Nbr jour</th>")
+    html.append(f"<tr><th style='{entete}width:{l_site};'>Site</th><th style='{entete}width:{l_ins};'>Installation</th>"
+                f"<th style='{entete}width:{l_nb};'>Nbr jour</th>")
     for d in jours:
         lettre = ["Lu","Ma","Me","Je","Ve","Sa","Di"][d.weekday()]
-        html.append(f"<th style='{entete}background:{fond(d)};'>{d.day}<br>"
+        html.append(f"<th style='{entete}{l_jour}background:{fond(d)};'>{d.day}<br>"
                     f"<span style='color:#94a3b8;font-weight:400;'>{lettre}</span></th>")
     html.append("</tr>")
 
@@ -1698,7 +1702,7 @@ def construire_grille_mensuelle(grille, pour_pdf=False):
             nb = sum(1 for x in grille["lignes"] if x["site"] == site)
             html.append(f"<td rowspan='{nb}' style='{base}background:white;font-weight:700;color:{COULEUR_SITE[site]['fonce']};'>{site}</td>")
             site_precedent = site
-        html.append(f"<td style='{base}background:white;text-align:left;padding-left:6px;color:#1E293B;'>{ins}</td>"
+        html.append(f"<td style='{base}background:white;{hauteur}text-align:left;padding-left:6px;color:#1E293B;'>{ins}</td>"
                     f"<td style='{base}background:white;font-weight:700;color:#334155;'>{ligne['duree']}</td>")
         for d in jours:
             couleur = COULEURS_INS.get(ins, "#94a3b8") if d in ligne["jours"] else fond(d)
@@ -3496,7 +3500,7 @@ if acces_autorise:
                                     st.rerun()
                     grille_export=donnees_grille_mensuelle(df_show_filtre,col_site_r[0],col_ins_r[0],a_view,m_view,f_ech_site,f_ech_ins)
                     st.markdown(construire_grille_mensuelle(grille_export),unsafe_allow_html=True)
-                    st.caption("Case colorée = jour de contrôle (à partir de la prochaine échéance, selon le nombre de jours). Gris = dimanche, bleu clair = aujourd'hui.")
+                    st.caption("Case colorée = jour de contrôle (à partir de la prochaine échéance, selon le nombre de jours). Gris = dimanche.")
                 else:
                     st.warning("Colonne « Site » introuvable : la grille ne peut pas être affichée.")
 
