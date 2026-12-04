@@ -1650,8 +1650,17 @@ def obtenir_duree(site, ins, annee, mois):
     exceptions = st.session_state.get("exceptions_jours", {}).get((annee, mois), {})
     return exceptions.get((site, ins), NB_JOURS_VISITE.get(site, {}).get(ins, 1))
 
+def jours_ouvres(debut, duree):
+    """Les `duree` premiers jours ouvrés à partir de `debut` (samedis et dimanches non comptés)."""
+    jours, d = [], debut.date()
+    while len(jours) < duree:
+        if d.weekday() < 5:
+            jours.append(d)
+        d += datetime.timedelta(days=1)
+    return jours
+
 def donnees_grille_mensuelle(df_ech, col_site, col_ins, annee, mois, f_site="Tous", f_ins="Tous"):
-    """Données de la grille (écran, PDF, Excel). Chaque contrôle occupe autant de jours consécutifs
+    """Données de la grille (écran, PDF, Excel). Chaque contrôle occupe autant de jours ouvrés
     que sa durée, à partir de la prochaine échéance."""
     lignes = []
     for site in [s for s in ("MEG", "SGB") if f_site in ("Tous", s)]:
@@ -1661,8 +1670,7 @@ def donnees_grille_mensuelle(df_ech, col_site, col_ins, annee, mois, f_site="Tou
             jours_controle = set()
             # Un contrôle commencé le mois précédent peut déborder sur le mois affiché
             for debut in df_ech.loc[masque, "Prochaine échéance"].dropna():
-                for k in range(obtenir_duree(site, ins, debut.year, debut.month)):
-                    d = (debut + pd.Timedelta(days=k)).date()
+                for d in jours_ouvres(debut, obtenir_duree(site, ins, debut.year, debut.month)):
                     if (d.year, d.month) == (annee, mois):
                         jours_controle.add(d)
             lignes.append({"site": site, "installation": ins,
@@ -1681,7 +1689,7 @@ def construire_grille_mensuelle(grille, pour_pdf=False):
     largeur_min = "0" if pour_pdf else "1100px"
 
     def fond(d):
-        return "#F1F5F9" if d.weekday() == 6 else "white"
+        return "#F1F5F9" if d.weekday() >= 5 else "white"
 
     # En PDF, le style des tableaux de la page (bleu, gras) est remplacé par celui de la grille
     html = [f"<div style='overflow-x:auto;'><table style='border-collapse:collapse;width:100%;min-width:{largeur_min};table-layout:fixed;'>"]
@@ -1750,7 +1758,7 @@ def ajouter_grille_excel(classeur, grille):
         for c, d in enumerate(jours, start=4):
             if d in ligne["jours"]:
                 couleur = COULEURS_INS.get(ligne["installation"], "#94a3b8").lstrip("#")
-            elif d.weekday() == 6:
+            elif d.weekday() >= 5:
                 couleur = "F1F5F9"
             else:
                 continue
@@ -3500,7 +3508,7 @@ if acces_autorise:
                                     st.rerun()
                     grille_export=donnees_grille_mensuelle(df_show_filtre,col_site_r[0],col_ins_r[0],a_view,m_view,f_ech_site,f_ech_ins)
                     st.markdown(construire_grille_mensuelle(grille_export),unsafe_allow_html=True)
-                    st.caption("Case colorée = jour de contrôle (à partir de la prochaine échéance, selon le nombre de jours). Gris = dimanche.")
+                    st.caption("Case colorée = jour de contrôle, à partir de la prochaine échéance. Samedis et dimanches (en gris) non comptés.")
                 else:
                     st.warning("Colonne « Site » introuvable : la grille ne peut pas être affichée.")
 
