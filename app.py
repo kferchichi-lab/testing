@@ -3410,7 +3410,7 @@ if acces_autorise:
                                     if has_evt:
                                         bg=evts[0]
                                         outline="outline:2.5px solid #0F172A;outline-offset:1px;" if is_sel else ""
-                                        st.markdown(f"<div style='width:28px;height:28px;border-radius:50%;background:{bg};color:white;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;margin:auto;margin-bottom:-30px;position:relative;z-index:1;pointer-events:none;{outline}'>{jour}</div>",unsafe_allow_html=True)
+                                        st.markdown(f"<div style='width:28px;height:28px;border-radius:50%;background:{bg};color:white;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;margin:auto;margin-bottom:-30px;position:relative;z-index:1;pointer-events:none;{outline}'>{jour}<span style='position:absolute;top:-6px;right:-8px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:white;color:#0F172A;border:1px solid #0F172A;font-size:9px;font-weight:700;line-height:13px;text-align:center;box-sizing:border-box;'>{len(evts)}</span></div>",unsafe_allow_html=True)
                                         if st.button("​",key=f"cal_{a_view}_{m_view}_{jour}",help=f"{len(evts)} contrôle(s)"):
                                             st.session_state.jour_selectionne=jour; st.rerun()
                                     elif is_today:
