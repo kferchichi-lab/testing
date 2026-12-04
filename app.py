@@ -1667,12 +1667,12 @@ def donnees_grille_mensuelle(df_ech, col_site, col_ins, annee, mois, f_site="Tou
         for ins in [i for i in ORDRE_CI if f_ins in ("Tous", i)]:
             masque = ((df_ech[col_site].astype(str).str.strip().str.upper() == site)
                       & (df_ech[col_ins].astype(str).str.strip() == ins))
-            jours_controle = {}  # date -> nombre de contrôles ce jour-là
+            jours_controle = set()
             # Un contrôle commencé le mois précédent peut déborder sur le mois affiché
             for debut in df_ech.loc[masque, "Prochaine échéance"].dropna():
                 for d in jours_ouvres(debut, obtenir_duree(site, ins, debut.year, debut.month)):
                     if (d.year, d.month) == (annee, mois):
-                        jours_controle[d] = jours_controle.get(d, 0) + 1
+                        jours_controle.add(d)
             lignes.append({"site": site, "installation": ins,
                            "duree": obtenir_duree(site, ins, annee, mois), "jours": jours_controle})
     return {"annee": annee, "mois": mois, "lignes": lignes}
@@ -1685,7 +1685,7 @@ def construire_grille_mensuelle(grille, pour_pdf=False):
             f"font-size:{'8pt' if pour_pdf else '11px'};")
     l_site, l_ins, l_nb = ("4.5%", "17%", "4.5%") if pour_pdf else ("50px", "170px", "42px")
     l_jour = f"width:{74 / len(jours):.3f}%;" if pour_pdf else ""
-    hauteur = "height:13mm;vertical-align:middle;" if pour_pdf else ""
+    hauteur = "height:12mm;vertical-align:middle;" if pour_pdf else ""
     largeur_min = "0" if pour_pdf else "1100px"
 
     def fond(d):
@@ -1714,9 +1714,16 @@ def construire_grille_mensuelle(grille, pour_pdf=False):
                     f"<td style='{base}background:white;font-weight:700;color:#334155;'>{ligne['duree']}</td>")
         for d in jours:
             couleur = COULEURS_INS.get(ins, "#94a3b8") if d in ligne["jours"] else fond(d)
-            html.append(f"<td style='{base}background:{couleur};color:white;font-weight:700;vertical-align:middle;'>"
-                        f"{ligne['jours'].get(d, '')}</td>")
+            html.append(f"<td style='{base}background:{couleur};'></td>")
         html.append("</tr>")
+
+    # Total : nombre d'installations contrôlées à chaque date
+    style_total = f"{base}background:#EEF2FF;color:#1E3A8A;font-weight:700;"
+    html.append(f"<tr><td colspan='3' style='{style_total}'>Total contrôles</td>")
+    for d in jours:
+        total = sum(d in ligne["jours"] for ligne in grille["lignes"])
+        html.append(f"<td style='{style_total}'>{total or ''}</td>")
+    html.append("</tr>")
 
     html.append("</table></div>")
     return "".join(html)
@@ -1764,8 +1771,17 @@ def ajouter_grille_excel(classeur, grille):
             else:
                 continue
             ws.cell(row=r, column=c).fill = PatternFill("solid", fgColor=couleur)
-            if d in ligne["jours"]:
-                ws.cell(row=r, column=c, value=ligne["jours"][d]).font = Font(bold=True, color="FFFFFF")
+
+    # Total : nombre d'installations contrôlées à chaque date
+    r_total = 3 + len(grille["lignes"])
+    valeurs = ["Total contrôles", None, None] + [sum(d in x["jours"] for x in grille["lignes"]) or None for d in jours]
+    for c, valeur in enumerate(valeurs, start=1):
+        cellule = ws.cell(row=r_total, column=c, value=valeur)
+        cellule.font = Font(bold=True, color="1E3A8A")
+        cellule.fill = PatternFill("solid", fgColor="EEF2FF")
+        cellule.alignment = centre
+        cellule.border = bordure
+    ws.merge_cells(start_row=r_total, start_column=1, end_row=r_total, end_column=3)
 
     for site in ("MEG", "SGB"):
         rangs = [r for r, x in enumerate(grille["lignes"], start=3) if x["site"] == site]
@@ -3511,7 +3527,7 @@ if acces_autorise:
                                     st.rerun()
                     grille_export=donnees_grille_mensuelle(df_show_filtre,col_site_r[0],col_ins_r[0],a_view,m_view,f_ech_site,f_ech_ins)
                     st.markdown(construire_grille_mensuelle(grille_export),unsafe_allow_html=True)
-                    st.caption("Case colorée = jour de contrôle (le chiffre indique le nombre de contrôles), à partir de la prochaine échéance. Samedis et dimanches (en gris) non comptés.")
+                    st.caption("Case colorée = jour de contrôle (la ligne « Total » compte les installations contrôlées à chaque date), à partir de la prochaine échéance. Samedis et dimanches (en gris) non comptés.")
                 else:
                     st.warning("Colonne « Site » introuvable : le plan de charge ne peut pas être affiché.")
 
