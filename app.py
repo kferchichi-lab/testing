@@ -662,7 +662,7 @@ def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference
 
     grille_html = ""
     if grille:
-        grille_html = (f"<div style='break-before:page;'>{entete_html}<div class='charts-title'>Grille des contrôles — "
+        grille_html = (f"<div style='break-before:page;'>{entete_html}<div class='charts-title'>Plan de charge — "
                        f"{MOIS_FR[grille['mois']]} {grille['annee']}</div>"
                        f"{construire_grille_mensuelle(grille, pour_pdf=True)}</div>")
 
@@ -1667,12 +1667,12 @@ def donnees_grille_mensuelle(df_ech, col_site, col_ins, annee, mois, f_site="Tou
         for ins in [i for i in ORDRE_CI if f_ins in ("Tous", i)]:
             masque = ((df_ech[col_site].astype(str).str.strip().str.upper() == site)
                       & (df_ech[col_ins].astype(str).str.strip() == ins))
-            jours_controle = set()
+            jours_controle = {}  # date -> nombre de contrôles ce jour-là
             # Un contrôle commencé le mois précédent peut déborder sur le mois affiché
             for debut in df_ech.loc[masque, "Prochaine échéance"].dropna():
                 for d in jours_ouvres(debut, obtenir_duree(site, ins, debut.year, debut.month)):
                     if (d.year, d.month) == (annee, mois):
-                        jours_controle.add(d)
+                        jours_controle[d] = jours_controle.get(d, 0) + 1
             lignes.append({"site": site, "installation": ins,
                            "duree": obtenir_duree(site, ins, annee, mois), "jours": jours_controle})
     return {"annee": annee, "mois": mois, "lignes": lignes}
@@ -1714,7 +1714,8 @@ def construire_grille_mensuelle(grille, pour_pdf=False):
                     f"<td style='{base}background:white;font-weight:700;color:#334155;'>{ligne['duree']}</td>")
         for d in jours:
             couleur = COULEURS_INS.get(ins, "#94a3b8") if d in ligne["jours"] else fond(d)
-            html.append(f"<td style='{base}background:{couleur};'></td>")
+            html.append(f"<td style='{base}background:{couleur};color:white;font-weight:700;vertical-align:middle;'>"
+                        f"{ligne['jours'].get(d, '')}</td>")
         html.append("</tr>")
 
     html.append("</table></div>")
@@ -1727,13 +1728,13 @@ def ajouter_grille_excel(classeur, grille):
 
     annee, mois = grille["annee"], grille["mois"]
     jours = [datetime.date(annee, mois, j) for j in range(1, calendar.monthrange(annee, mois)[1] + 1)]
-    ws = classeur.create_sheet("Grille mensuelle", 1)
+    ws = classeur.create_sheet("Plan de charge", 1)
     nb_cols = 3 + len(jours)
     trait = Side(style="thin", color="CBD5E1")
     bordure = Border(left=trait, right=trait, top=trait, bottom=trait)
     centre = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    ws.cell(row=1, column=1, value=f"Grille des contrôles — {MOIS_FR[mois]} {annee}")
+    ws.cell(row=1, column=1, value=f"Plan de charge — {MOIS_FR[mois]} {annee}")
     ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=nb_cols)
     ws.cell(row=1, column=1).font = Font(size=14, bold=True, color="1E3A8A")
     ws.cell(row=1, column=1).alignment = centre
@@ -1763,6 +1764,8 @@ def ajouter_grille_excel(classeur, grille):
             else:
                 continue
             ws.cell(row=r, column=c).fill = PatternFill("solid", fgColor=couleur)
+            if d in ligne["jours"]:
+                ws.cell(row=r, column=c, value=ligne["jours"][d]).font = Font(bold=True, color="FFFFFF")
 
     for site in ("MEG", "SGB"):
         rangs = [r for r, x in enumerate(grille["lignes"], start=3) if x["site"] == site]
@@ -3410,7 +3413,7 @@ if acces_autorise:
                                     if has_evt:
                                         bg=evts[0]
                                         outline="outline:2.5px solid #0F172A;outline-offset:1px;" if is_sel else ""
-                                        st.markdown(f"<div style='width:28px;height:28px;border-radius:50%;background:{bg};color:white;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;margin:auto;margin-bottom:-30px;position:relative;z-index:1;pointer-events:none;{outline}'>{jour}<span style='position:absolute;top:-6px;right:-8px;min-width:15px;height:15px;padding:0 3px;border-radius:8px;background:white;color:#0F172A;border:1px solid #0F172A;font-size:9px;font-weight:700;line-height:13px;text-align:center;box-sizing:border-box;'>{len(evts)}</span></div>",unsafe_allow_html=True)
+                                        st.markdown(f"<div style='width:28px;height:28px;border-radius:50%;background:{bg};color:white;font-size:11px;font-weight:700;display:flex;align-items:center;justify-content:center;margin:auto;margin-bottom:-30px;position:relative;z-index:1;pointer-events:none;{outline}'>{jour}</div>",unsafe_allow_html=True)
                                         if st.button("​",key=f"cal_{a_view}_{m_view}_{jour}",help=f"{len(evts)} contrôle(s)"):
                                             st.session_state.jour_selectionne=jour; st.rerun()
                                     elif is_today:
@@ -3481,8 +3484,8 @@ if acces_autorise:
                 elif evenements and jour_sel is None:
                     st.info("💡 Cliquez sur un jour coloré du calendrier pour voir les détails du contrôle.")
 
-                # ---- GRILLE MENSUELLE DES CONTRÔLES (mois affiché dans le calendrier) ----
-                st.markdown(f"<br><p style='font-size:1.2rem;font-weight:700;color:#0F172A;'>🗂️ Grille des contrôles — {MOIS_FR[m_view]} {a_view}</p>",unsafe_allow_html=True)
+                # ---- PLAN DE CHARGE (mois affiché dans le calendrier) ----
+                st.markdown(f"<br><p style='font-size:1.2rem;font-weight:700;color:#0F172A;'>🗂️ Plan de charge — {MOIS_FR[m_view]} {a_view}</p>",unsafe_allow_html=True)
                 if col_site_r:
                     # -- Exceptions sur le nombre de jours (mois affiché uniquement) --
                     if role=="Admin" and password_correct:
@@ -3508,9 +3511,9 @@ if acces_autorise:
                                     st.rerun()
                     grille_export=donnees_grille_mensuelle(df_show_filtre,col_site_r[0],col_ins_r[0],a_view,m_view,f_ech_site,f_ech_ins)
                     st.markdown(construire_grille_mensuelle(grille_export),unsafe_allow_html=True)
-                    st.caption("Case colorée = jour de contrôle, à partir de la prochaine échéance. Samedis et dimanches (en gris) non comptés.")
+                    st.caption("Case colorée = jour de contrôle (le chiffre indique le nombre de contrôles), à partir de la prochaine échéance. Samedis et dimanches (en gris) non comptés.")
                 else:
-                    st.warning("Colonne « Site » introuvable : la grille ne peut pas être affichée.")
+                    st.warning("Colonne « Site » introuvable : le plan de charge ne peut pas être affiché.")
 
 
 # ------------------------------------------------------------------------------
