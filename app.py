@@ -564,7 +564,7 @@ def calculer_taux_realisation(df_calendrier: pd.DataFrame) -> dict:
     return resultat
 
 
-def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference: int) -> bytes:
+def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference: int, grille: dict = None) -> bytes:
     """Génère le PDF du calendrier de contrôle (paysage, une ligne par installation, Site fusionné)."""
     import math
 
@@ -648,6 +648,12 @@ def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference
 
     taux_global_txt = f"{taux_global:g}%"
 
+    grille_html = ""
+    if grille:
+        grille_html = (f"<div style='break-before:page;'><div class='charts-title'>Grille des contrôles — "
+                       f"{MOIS_FR[grille['mois']]} {grille['annee']}</div>"
+                       f"{construire_grille_mensuelle(grille, pour_pdf=True)}</div>")
+
     html_content = f"""
     <html><head><style>
         @page {{ size: A4 landscape; margin: 10mm 12mm; }}
@@ -715,12 +721,13 @@ def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference
                 </svg>
             </div>
         </div>
+        {grille_html}
     </body></html>
     """
     return HTML(string=html_content).write_pdf()
 
 
-def generer_calendrier_controle_excel(df_calendrier: pd.DataFrame, annee_reference: int) -> bytes:
+def generer_calendrier_controle_excel(df_calendrier: pd.DataFrame, annee_reference: int, grille: dict = None) -> bytes:
     from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
     from openpyxl.utils import get_column_letter
     from openpyxl.chart import BarChart, DoughnutChart, Reference
@@ -828,6 +835,9 @@ def generer_calendrier_controle_excel(df_calendrier: pd.DataFrame, annee_referen
 
         ws_g.column_dimensions["A"].width = 14
         ws_g.column_dimensions["B"].width = 12
+
+        if grille:
+            ajouter_grille_excel(writer.book, grille)
 
     output.seek(0)
     return output.getvalue()
@@ -1631,55 +1641,131 @@ NB_JOURS_VISITE = {
 }
 MOIS_FR = ["","Janvier","Février","Mars","Avril","Mai","Juin",
            "Juillet","Août","Septembre","Octobre","Novembre","Décembre"]
-def construire_grille_mensuelle(df_ech, col_site, col_ins, annee, mois, f_site="Tous", f_ins="Tous"):
-    """Grille HTML du mois : installations en lignes, jours en colonnes. Chaque contrôle colore
-    autant de jours consécutifs que sa durée (NB_JOURS_VISITE), à partir de la prochaine échéance."""
-    nb_jours_mois = calendar.monthrange(annee, mois)[1]
-    jours = [datetime.date(annee, mois, j) for j in range(1, nb_jours_mois + 1)]
-    aujourd_hui = datetime.date.today()
-    sites = [s for s in ("MEG", "SGB") if f_site in ("Tous", s)]
-    installations = [i for i in ORDRE_CI if f_ins in ("Tous", i)]
+def obtenir_duree(site, ins, annee, mois):
+    """Nombre de jours de contrôle : l'exception saisie pour ce mois, sinon la valeur par défaut."""
+    exceptions = st.session_state.get("exceptions_jours", {}).get((annee, mois), {})
+    return exceptions.get((site, ins), NB_JOURS_VISITE.get(site, {}).get(ins, 1))
 
-    base = "border:1px solid #E2E8F0;text-align:center;padding:4px 0;font-size:11px;"
-    def fond(d):
-        if d == aujourd_hui: return "#DBEAFE"
-        return "#F1F5F9" if d.weekday() == 6 else "white"
-
-    html = ["<div style='overflow-x:auto;'><table style='border-collapse:collapse;width:100%;min-width:1100px;table-layout:fixed;'>"]
-    html.append(f"<tr><th style='{base}width:50px;'>Site</th><th style='{base}width:170px;'>Installation</th>"
-                f"<th style='{base}width:42px;'>Nbr jour</th>")
-    for d in jours:
-        lettre = ["Lu","Ma","Me","Je","Ve","Sa","Di"][d.weekday()]
-        html.append(f"<th style='{base}background:{fond(d)};color:#334155;'>{d.day}<br>"
-                    f"<span style='font-size:9px;color:#94a3b8;font-weight:400;'>{lettre}</span></th>")
-    html.append("</tr>")
-
-    for site in sites:
-        for rang, ins in enumerate(installations):
-            duree = NB_JOURS_VISITE.get(site, {}).get(ins, 1)
+def donnees_grille_mensuelle(df_ech, col_site, col_ins, annee, mois, f_site="Tous", f_ins="Tous"):
+    """Données de la grille (écran, PDF, Excel). Chaque contrôle occupe autant de jours consécutifs
+    que sa durée, à partir de la prochaine échéance."""
+    lignes = []
+    for site in [s for s in ("MEG", "SGB") if f_site in ("Tous", s)]:
+        for ins in [i for i in ORDRE_CI if f_ins in ("Tous", i)]:
             masque = ((df_ech[col_site].astype(str).str.strip().str.upper() == site)
                       & (df_ech[col_ins].astype(str).str.strip() == ins))
             jours_controle = set()
             # Un contrôle commencé le mois précédent peut déborder sur le mois affiché
             for debut in df_ech.loc[masque, "Prochaine échéance"].dropna():
-                for k in range(duree):
-                    jours_controle.add((debut + pd.Timedelta(days=k)).date())
+                for k in range(obtenir_duree(site, ins, debut.year, debut.month)):
+                    d = (debut + pd.Timedelta(days=k)).date()
+                    if (d.year, d.month) == (annee, mois):
+                        jours_controle.add(d)
+            lignes.append({"site": site, "installation": ins,
+                           "duree": obtenir_duree(site, ins, annee, mois), "jours": jours_controle})
+    return {"annee": annee, "mois": mois, "lignes": lignes}
 
-            html.append("<tr>")
-            if rang == 0:
-                html.append(f"<td rowspan='{len(installations)}' style='{base}font-weight:700;'>{badge_site(site)}</td>")
-            html.append(f"<td style='{base}text-align:left;padding-left:6px;color:#1E293B;'>{ins}</td>"
-                        f"<td style='{base}font-weight:700;color:#334155;'>{duree}</td>")
-            for d in jours:
-                if d in jours_controle:
-                    html.append(f"<td title='{site} - {ins} - {d.strftime('%d/%m/%Y')}' "
-                                f"style='{base}background:{COULEURS_INS.get(ins, '#94a3b8')};'></td>")
-                else:
-                    html.append(f"<td style='{base}background:{fond(d)};'></td>")
-            html.append("</tr>")
+def construire_grille_mensuelle(grille, pour_pdf=False):
+    """Grille HTML du mois : installations en lignes, jours en colonnes."""
+    annee, mois = grille["annee"], grille["mois"]
+    jours = [datetime.date(annee, mois, j) for j in range(1, calendar.monthrange(annee, mois)[1] + 1)]
+    aujourd_hui = datetime.date.today()
+    base = (f"border:1px solid #E2E8F0;text-align:center;padding:{'5px' if pour_pdf else '4px'} 0;"
+            f"font-size:{'7.5pt' if pour_pdf else '11px'};")
+    l_site, l_ins, l_nb = (38, 140, 34) if pour_pdf else (50, 170, 42)
+    largeur_min = "0" if pour_pdf else "1100px"
+
+    def fond(d):
+        if d == aujourd_hui: return "#DBEAFE"
+        return "#F1F5F9" if d.weekday() == 6 else "white"
+
+    # En PDF, le style des tableaux de la page (bleu, gras) est remplacé par celui de la grille
+    html = [f"<div style='overflow-x:auto;'><table style='border-collapse:collapse;width:100%;min-width:{largeur_min};table-layout:fixed;'>"]
+    entete = f"{base}background:white;color:#334155;text-transform:none;"
+    html.append(f"<tr><th style='{entete}width:{l_site}px;'>Site</th><th style='{entete}width:{l_ins}px;'>Installation</th>"
+                f"<th style='{entete}width:{l_nb}px;'>Nbr jour</th>")
+    for d in jours:
+        lettre = ["Lu","Ma","Me","Je","Ve","Sa","Di"][d.weekday()]
+        html.append(f"<th style='{entete}background:{fond(d)};'>{d.day}<br>"
+                    f"<span style='color:#94a3b8;font-weight:400;'>{lettre}</span></th>")
+    html.append("</tr>")
+
+    site_precedent = None
+    for ligne in grille["lignes"]:
+        site, ins = ligne["site"], ligne["installation"]
+        html.append("<tr>")
+        if site != site_precedent:
+            nb = sum(1 for x in grille["lignes"] if x["site"] == site)
+            html.append(f"<td rowspan='{nb}' style='{base}background:white;font-weight:700;color:{COULEUR_SITE[site]['fonce']};'>{site}</td>")
+            site_precedent = site
+        html.append(f"<td style='{base}background:white;text-align:left;padding-left:6px;color:#1E293B;'>{ins}</td>"
+                    f"<td style='{base}background:white;font-weight:700;color:#334155;'>{ligne['duree']}</td>")
+        for d in jours:
+            couleur = COULEURS_INS.get(ins, "#94a3b8") if d in ligne["jours"] else fond(d)
+            html.append(f"<td style='{base}background:{couleur};'></td>")
+        html.append("</tr>")
 
     html.append("</table></div>")
     return "".join(html)
+
+def ajouter_grille_excel(classeur, grille):
+    """Ajoute au classeur une feuille avec la grille du mois."""
+    from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
+    from openpyxl.utils import get_column_letter
+
+    annee, mois = grille["annee"], grille["mois"]
+    jours = [datetime.date(annee, mois, j) for j in range(1, calendar.monthrange(annee, mois)[1] + 1)]
+    ws = classeur.create_sheet("Grille mensuelle", 1)
+    nb_cols = 3 + len(jours)
+    trait = Side(style="thin", color="CBD5E1")
+    bordure = Border(left=trait, right=trait, top=trait, bottom=trait)
+    centre = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    ws.cell(row=1, column=1, value=f"Grille des contrôles — {MOIS_FR[mois]} {annee}")
+    ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=nb_cols)
+    ws.cell(row=1, column=1).font = Font(size=14, bold=True, color="1E3A8A")
+    ws.cell(row=1, column=1).alignment = centre
+
+    entetes = ["Site", "Installation", "Nbr jour"] + [f"{d.day}\n{['Lu','Ma','Me','Je','Ve','Sa','Di'][d.weekday()]}" for d in jours]
+    for c, texte in enumerate(entetes, start=1):
+        cellule = ws.cell(row=2, column=c, value=texte)
+        cellule.font = Font(bold=True, color="FFFFFF")
+        cellule.fill = PatternFill("solid", fgColor="1E3A8A")
+        cellule.alignment = centre
+        cellule.border = bordure
+    ws.row_dimensions[2].height = 30
+
+    for r, ligne in enumerate(grille["lignes"], start=3):
+        ws.cell(row=r, column=1, value=ligne["site"])
+        ws.cell(row=r, column=2, value=ligne["installation"])
+        ws.cell(row=r, column=3, value=ligne["duree"])
+        for c in range(1, nb_cols + 1):
+            cellule = ws.cell(row=r, column=c)
+            cellule.border = bordure
+            cellule.alignment = centre
+        for c, d in enumerate(jours, start=4):
+            if d in ligne["jours"]:
+                couleur = COULEURS_INS.get(ligne["installation"], "#94a3b8").lstrip("#")
+            elif d.weekday() == 6:
+                couleur = "F1F5F9"
+            else:
+                continue
+            ws.cell(row=r, column=c).fill = PatternFill("solid", fgColor=couleur)
+
+    for site in ("MEG", "SGB"):
+        rangs = [r for r, x in enumerate(grille["lignes"], start=3) if x["site"] == site]
+        if rangs:
+            ws.merge_cells(start_row=rangs[0], start_column=1, end_row=rangs[-1], end_column=1)
+            ws.cell(row=rangs[0], column=1).font = Font(bold=True, color="1E3A8A")
+
+    for c, largeur in enumerate([8, 28, 10] + [4.5] * len(jours), start=1):
+        ws.column_dimensions[get_column_letter(c)].width = largeur
+    ws.freeze_panes = "D3"
+    ws.page_setup.orientation = "landscape"
+    ws.page_setup.paperSize = ws.PAPERSIZE_A4
+    ws.sheet_properties.pageSetUpPr.fitToPage = True
+    ws.page_setup.fitToHeight = 1
+    ws.page_setup.fitToWidth = 1
 
 SOUS_EQUIPEMENTS = {
     "Installations électriques": [],
@@ -3057,6 +3143,7 @@ if acces_autorise:
                 opts_seq=["Tous"]+SOUS_EQUIPEMENTS.get(f_ech_ins,[]) if f_ech_ins!="Tous" else ["Tous"]+[i for sub in SOUS_EQUIPEMENTS.values() for i in sub]
                 f_ech_seq=st.selectbox("Sous-équipement",opts_seq,key="f_ech_seq")
 
+        grille_export = None  # grille du mois, reprise dans les exports PDF / Excel
         if not df_rapports.empty:
             col_ins_r  =[c for c in df_rapports.columns if "ins" in c.lower()]
             col_date_r =[c for c in df_rapports.columns if "date" in c.lower() and "reelle" not in c.lower() and "réelle" not in c.lower() and "prochaine" not in c.lower()]
@@ -3385,7 +3472,30 @@ if acces_autorise:
                 # ---- GRILLE MENSUELLE DES CONTRÔLES (mois affiché dans le calendrier) ----
                 st.markdown(f"<br><p style='font-size:1.2rem;font-weight:700;color:#0F172A;'>🗂️ Grille des contrôles — {MOIS_FR[m_view]} {a_view}</p>",unsafe_allow_html=True)
                 if col_site_r:
-                    st.markdown(construire_grille_mensuelle(df_show_filtre,col_site_r[0],col_ins_r[0],a_view,m_view,f_ech_site,f_ech_ins),unsafe_allow_html=True)
+                    # -- Exceptions sur le nombre de jours (mois affiché uniquement) --
+                    if role=="Admin" and password_correct:
+                        with st.expander("✏️ Modifier le nombre de jours (exception)"):
+                            toutes_exceptions=st.session_state.setdefault("exceptions_jours",{})
+                            df_jours=pd.DataFrame([
+                                {"Site":s,"Installation":i,"Par défaut":NB_JOURS_VISITE[s][i],"Nbr jour":obtenir_duree(s,i,a_view,m_view)}
+                                for s in ("MEG","SGB") for i in ORDRE_CI])
+                            with st.form(f"form_jours_{a_view}_{m_view}",border=False):
+                                df_saisie=st.data_editor(df_jours,hide_index=True,use_container_width=True,
+                                    disabled=["Site","Installation","Par défaut"],key=f"editor_jours_{a_view}_{m_view}",
+                                    column_config={"Nbr jour":st.column_config.NumberColumn("✏️ Nbr jour",min_value=1,max_value=31,step=1)})
+                                appliquer=st.form_submit_button("✅ Appliquer",type="primary")
+                            if appliquer:
+                                toutes_exceptions[(a_view,m_view)]={
+                                    (r["Site"],r["Installation"]):int(r["Nbr jour"])
+                                    for _,r in df_saisie.iterrows()
+                                    if pd.notna(r["Nbr jour"]) and int(r["Nbr jour"])!=r["Par défaut"]}
+                                st.rerun()
+                            if toutes_exceptions.get((a_view,m_view)):
+                                if st.button("↩️ Revenir aux valeurs par défaut",key="reset_jours"):
+                                    toutes_exceptions.pop((a_view,m_view))
+                                    st.rerun()
+                    grille_export=donnees_grille_mensuelle(df_show_filtre,col_site_r[0],col_ins_r[0],a_view,m_view,f_ech_site,f_ech_ins)
+                    st.markdown(construire_grille_mensuelle(grille_export),unsafe_allow_html=True)
                     st.caption("Case colorée = jour de contrôle (à partir de la prochaine échéance, selon le nombre de jours). Gris = dimanche, bleu clair = aujourd'hui.")
                 else:
                     st.warning("Colonne « Site » introuvable : la grille ne peut pas être affichée.")
@@ -3410,7 +3520,10 @@ if acces_autorise:
                     st.session_state["df_calendrier"] = df_calendrier
 
         if st.session_state.get("df_calendrier") is not None:
-            df_cal = st.session_state["df_calendrier"]
+            df_cal = st.session_state["df_calendrier"].copy()
+            # Le nombre de jours tient compte des exceptions du mois affiché
+            df_cal["Nbr jour"] = [obtenir_duree(s, i, st.session_state.cal_annee, st.session_state.cal_mois)
+                                  for s, i in zip(df_cal["Site"], df_cal["Installation"])]
             st.dataframe(df_cal, hide_index=True, use_container_width=True)
 
             # ----- Taux de réalisation 2026 : barres horizontales par site + infographie globale -----
@@ -3463,14 +3576,14 @@ if acces_autorise:
 
             dl1, dl2 = st.columns(2)
             with dl1:
-                pdf_cal = generer_calendrier_controle_pdf(df_cal, annee_ref_calendrier)
+                pdf_cal = generer_calendrier_controle_pdf(df_cal, annee_ref_calendrier, grille_export)
                 st.download_button(
                     "📥 Télécharger en PDF", data=pdf_cal,
                     file_name=f"Calendrier_Controle_{annee_ref_calendrier}_{datetime.date.today().strftime('%d_%m_%Y')}.pdf",
                     mime="application/pdf", use_container_width=True, key="dl_calendrier_pdf",
                 )
             with dl2:
-                excel_cal = generer_calendrier_controle_excel(df_cal, annee_ref_calendrier)
+                excel_cal = generer_calendrier_controle_excel(df_cal, annee_ref_calendrier, grille_export)
                 st.download_button(
                     "📥 Télécharger en Excel", data=excel_cal,
                     file_name=f"Calendrier_Controle_{annee_ref_calendrier}_{datetime.date.today().strftime('%d_%m_%Y')}.xlsx",
