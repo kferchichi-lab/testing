@@ -133,7 +133,7 @@ def afficher_apercu_pdf(pdf_bytes, hauteur=800, cle=None):
             with c_mid:
                 st.markdown(f"<p style='text-align:center;margin-Contrôles Réalisés 2026color:#475569;font-weight:600;'>Page {st.session_state[etat_key] + 1} / {nb_pages}</p>", unsafe_allow_html=True)
             with c_next:
-                if st.button("Suivante ➡️", key=f"next_{cle}", use_container_width=True, disabled=(st.session_state[etat_key] >= nb_pages - 1)):
+                if st.button("➡️ Suivante ", key=f"next_{cle}", use_container_width=True, disabled=(st.session_state[etat_key] >= nb_pages - 1)):
                     st.session_state[etat_key] += 1
                     st.rerun()
 
@@ -503,10 +503,8 @@ def construire_calendrier_controle(df_rapports: pd.DataFrame, annee_reference: i
 # NOTIFICATIONS / RELANCES D'ÉCHÉANCES
 # ==========================================
 # ⚠️ Streamlit n'exécute du code que lorsqu'une page est ouverte/interagie : il n'y a pas
-# de tâche planifiée en arrière-plan ici. Les relances automatiques J-30 / J-15 (voir
-# executer_relances_auto) se déclenchent donc à la première ouverture de l'app chaque jour ;
-# le bouton manuel (onglet Statistiques) reste disponible, et une automatisation externe
-# reste possible (ex. cron / GitHub Actions)
+# de tâche planifiée en arrière-plan ici. Le bouton de relance (onglet Statistiques) doit
+# donc être déclenché manuellement par un administrateur, ou automatisé de l'extérieur
 # (ex. une tâche planifiée GitHub Actions / cron qui appelle un petit script Python
 # réutilisant ces mêmes fonctions, indépendamment de l'app Streamlit).
 def extraire_echeances_proches(df_calendrier: pd.DataFrame, jours_horizon: int = 30) -> list:
@@ -533,13 +531,10 @@ def extraire_echeances_proches(df_calendrier: pd.DataFrame, jours_horizon: int =
     resultats.sort(key=lambda r: r["Jours"])
     return resultats
 
-def construire_message_relance(echeances: list, seuil: int = None) -> str:
+def construire_message_relance(echeances: list) -> str:
     if not echeances:
         return "Aucune échéance de contrôle réglementaire en retard ou à venir dans les 30 prochains jours."
-    if seuil:
-        lignes = [f"Relance automatique J-{seuil} — échéances de contrôle réglementaire à surveiller :", ""]
-    else:
-        lignes = ["Echéances de contrôle réglementaire à surveiller :", ""]
+    lignes = ["Echéances de contrôle réglementaire à surveiller :", ""]
     for e in echeances:
         if e["Jours"] < 0:
             statut = f"⚠️ EN RETARD de {abs(e['Jours'])} jour(s)"
@@ -619,9 +614,39 @@ def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference
             <div class="bar-value">{val}%</div>
         </div>"""
 
-    r_anneau = 68
-    circonf = 2 * math.pi * r_anneau
-    dash_val = circonf * (taux_global / 100)
+    # ----- Jauge semi-circulaire (même forme que la jauge Plotly affichée sur le site) -----
+    g_cx, g_cy, g_ro, g_ri = 110, 108, 84, 58
+
+    def _pt_jauge(frac, rayon):
+        # frac : 0 = extrémité gauche, 1 = extrémité droite (arc passant par le haut)
+        theta = math.pi * (1 - frac)
+        return (g_cx + rayon * math.cos(theta), g_cy - rayon * math.sin(theta))
+
+    def _arc_jauge(f0, f1):
+        if f1 <= f0:
+            return ""
+        p0o, p1o = _pt_jauge(f0, g_ro), _pt_jauge(f1, g_ro)
+        p1i, p0i = _pt_jauge(f1, g_ri), _pt_jauge(f0, g_ri)
+        return (f"M {p0o[0]:.2f} {p0o[1]:.2f} "
+                f"A {g_ro} {g_ro} 0 0 1 {p1o[0]:.2f} {p1o[1]:.2f} "
+                f"L {p1i[0]:.2f} {p1i[1]:.2f} "
+                f"A {g_ri} {g_ri} 0 0 0 {p0i[0]:.2f} {p0i[1]:.2f} Z")
+
+    frac_global = max(0.0, min(1.0, taux_global / 100))
+    jauge_fond = _arc_jauge(0.0, 1.0)
+    jauge_valeur = _arc_jauge(0.0, frac_global)
+
+    jauge_graduations = ""
+    for graduation in (25, 50, 75):
+        gx, gy = _pt_jauge(graduation / 100, g_ro + 9)
+        jauge_graduations += (f'<text x="{gx:.1f}" y="{gy:.1f}" font-size="9" fill="#64748B" '
+                              f'text-anchor="middle" dominant-baseline="middle">{graduation}</text>')
+    jauge_graduations += (f'<text x="{g_cx - (g_ro + g_ri) / 2:.1f}" y="{g_cy + 12}" font-size="9" '
+                          f'fill="#64748B" text-anchor="middle">0</text>'
+                          f'<text x="{g_cx + (g_ro + g_ri) / 2:.1f}" y="{g_cy + 12}" font-size="9" '
+                          f'fill="#64748B" text-anchor="middle">100</text>')
+
+    taux_global_txt = f"{taux_global:g}%"
 
     html_content = f"""
     <html><head><style>
@@ -682,13 +707,11 @@ def generer_calendrier_controle_pdf(df_calendrier: pd.DataFrame, annee_reference
             </div>
             <div class="charts-right">
                 <div class="charts-right-title">Taux global {annee_reference}</div>
-                <svg width="150" height="150" viewBox="0 0 180 180">
-                    <circle cx="90" cy="90" r="{r_anneau}" fill="none" stroke="#E2E8F0" stroke-width="16"/>
-                    <circle cx="90" cy="90" r="{r_anneau}" fill="none" stroke="#1E3A8A" stroke-width="16"
-                            stroke-linecap="round"
-                            stroke-dasharray="{dash_val:.1f} {circonf:.1f}"
-                            transform="rotate(-90 90 90)"/>
-                    <text x="90" y="104" text-anchor="middle" font-size="46" font-weight="800" fill="#0F172A">{taux_global}%</text>
+                <svg width="220" height="130" viewBox="0 0 220 130" xmlns="http://www.w3.org/2000/svg">
+                    <path d="{jauge_fond}" fill="#E2E8F0"/>
+                    <path d="{jauge_valeur}" fill="#1E3A8A"/>
+                    {jauge_graduations}
+                    <text x="{g_cx}" y="{g_cy - 12}" text-anchor="middle" font-size="30" font-weight="400" fill="#0F172A">{taux_global_txt}</text>
                 </svg>
             </div>
         </div>
@@ -1608,6 +1631,56 @@ NB_JOURS_VISITE = {
 }
 MOIS_FR = ["","Janvier","Février","Mars","Avril","Mai","Juin",
            "Juillet","Août","Septembre","Octobre","Novembre","Décembre"]
+def construire_grille_mensuelle(df_ech, col_site, col_ins, annee, mois, f_site="Tous", f_ins="Tous"):
+    """Grille HTML du mois : installations en lignes, jours en colonnes. Chaque contrôle colore
+    autant de jours consécutifs que sa durée (NB_JOURS_VISITE), à partir de la prochaine échéance."""
+    nb_jours_mois = calendar.monthrange(annee, mois)[1]
+    jours = [datetime.date(annee, mois, j) for j in range(1, nb_jours_mois + 1)]
+    aujourd_hui = datetime.date.today()
+    sites = [s for s in ("MEG", "SGB") if f_site in ("Tous", s)]
+    installations = [i for i in ORDRE_CI if f_ins in ("Tous", i)]
+
+    base = "border:1px solid #E2E8F0;text-align:center;padding:4px 0;font-size:11px;"
+    def fond(d):
+        if d == aujourd_hui: return "#DBEAFE"
+        return "#F1F5F9" if d.weekday() == 6 else "white"
+
+    html = ["<div style='overflow-x:auto;'><table style='border-collapse:collapse;width:100%;min-width:1100px;table-layout:fixed;'>"]
+    html.append(f"<tr><th style='{base}width:50px;'>Site</th><th style='{base}width:170px;'>Installation</th>"
+                f"<th style='{base}width:42px;'>Nbr jour</th>")
+    for d in jours:
+        lettre = ["Lu","Ma","Me","Je","Ve","Sa","Di"][d.weekday()]
+        html.append(f"<th style='{base}background:{fond(d)};color:#334155;'>{d.day}<br>"
+                    f"<span style='font-size:9px;color:#94a3b8;font-weight:400;'>{lettre}</span></th>")
+    html.append("</tr>")
+
+    for site in sites:
+        for rang, ins in enumerate(installations):
+            duree = NB_JOURS_VISITE.get(site, {}).get(ins, 1)
+            masque = ((df_ech[col_site].astype(str).str.strip().str.upper() == site)
+                      & (df_ech[col_ins].astype(str).str.strip() == ins))
+            jours_controle = set()
+            # Un contrôle commencé le mois précédent peut déborder sur le mois affiché
+            for debut in df_ech.loc[masque, "Prochaine échéance"].dropna():
+                for k in range(duree):
+                    jours_controle.add((debut + pd.Timedelta(days=k)).date())
+
+            html.append("<tr>")
+            if rang == 0:
+                html.append(f"<td rowspan='{len(installations)}' style='{base}font-weight:700;'>{badge_site(site)}</td>")
+            html.append(f"<td style='{base}text-align:left;padding-left:6px;color:#1E293B;'>{ins}</td>"
+                        f"<td style='{base}font-weight:700;color:#334155;'>{duree}</td>")
+            for d in jours:
+                if d in jours_controle:
+                    html.append(f"<td title='{site} - {ins} - {d.strftime('%d/%m/%Y')}' "
+                                f"style='{base}background:{COULEURS_INS.get(ins, '#94a3b8')};'></td>")
+                else:
+                    html.append(f"<td style='{base}background:{fond(d)};'></td>")
+            html.append("</tr>")
+
+    html.append("</table></div>")
+    return "".join(html)
+
 SOUS_EQUIPEMENTS = {
     "Installations électriques": [],
     "Equipements de levage": ["Transpalette","Table élévatrice","Potence","Pont roulant",
@@ -2371,124 +2444,6 @@ def lire_audit_log():
     """Lit l'onglet AuditLog : Date | Utilisateur | Action | Détails.
     (Onglet à créer manuellement dans le Google Sheet s'il n'existe pas encore.)"""
     return sheets_lire("AuditLog", "A:D")
-
-# ==========================================
-# RELANCES AUTOMATIQUES D'ÉCHÉANCES : un e-mail à J-30, un second à J-15
-# ==========================================
-SEUILS_RELANCE_AUTO = (30, 15)          # jours avant l'échéance
-ONGLET_RELANCES_AUTO = "RelancesAuto"   # mémoire anti-doublon : Cle | Seuil | Date_envoi | Nb_destinataires
-
-def _cle_relance_auto(e: dict, seuil: int) -> str:
-    return f"{e['Site']}|{e['Installation']}|{e['Date']}|J-{seuil}"
-
-def _config_relances_auto():
-    """Lit [notifications] dans secrets.toml : auto_actif (défaut True) et destinataires."""
-    try:
-        cfg = st.secrets["notifications"]
-        actif = bool(cfg.get("auto_actif", True))
-        dest = [str(d).strip() for d in cfg.get("destinataires", []) if format_email_valide(str(d).strip())]
-        return actif, dest
-    except Exception:
-        return False, []
-
-def _creer_onglet_relances_auto() -> bool:
-    """Tente de créer l'onglet RelancesAuto (+ en-têtes) s'il n'existe pas encore."""
-    token = obtenir_access_token()
-    if not token:
-        return False
-    try:
-        r = requests.post(f"https://sheets.googleapis.com/v4/spreadsheets/{SHEET_ID}:batchUpdate",
-            headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"},
-            json={"requests": [{"addSheet": {"properties": {"title": ONGLET_RELANCES_AUTO}}}]}, timeout=15)
-        if r.status_code != 200:
-            return False
-        ok, _ = sheets_append(ONGLET_RELANCES_AUTO, ["Cle", "Seuil", "Date_envoi", "Nb_destinataires"])
-        return ok
-    except Exception:
-        return False
-
-def lire_cles_relances_auto():
-    """Retourne l'ensemble des relances déjà envoyées, ou None si l'onglet est illisible
-    (dans ce cas on n'envoie RIEN, pour ne jamais risquer d'envoyer en double)."""
-    token = obtenir_access_token()
-    if not token:
-        return None
-    try:
-        resp = requests.get(f"https://sheets.googleapis.com/v4/spreadsheets/{SHEET_ID}/values/{ONGLET_RELANCES_AUTO}!A:A",
-                            headers={"Authorization": f"Bearer {token}"}, timeout=15)
-        if resp.status_code != 200:
-            return None
-        return {str(r[0]).strip() for r in resp.json().get("values", [])[1:] if r}
-    except Exception:
-        return None
-
-def repartir_echeances_par_seuil(echeances: list, cles_deja_envoyees: set) -> dict:
-    """Répartit les échéances par fenêtre de relance :
-       J-30 : échéances dans ]15 ; 30] jours  |  J-15 : échéances à 15 jours ou moins (retards inclus).
-       Une échéance n'est relancée qu'une fois par seuil (mémoire dans l'onglet RelancesAuto)."""
-    seuils = sorted(SEUILS_RELANCE_AUTO, reverse=True)
-    resultat = {}
-    for i, seuil in enumerate(seuils):
-        borne_basse = seuils[i + 1] if i + 1 < len(seuils) else None
-        resultat[seuil] = [e for e in echeances
-                           if e["Jours"] <= seuil
-                           and (borne_basse is None or e["Jours"] > borne_basse)
-                           and _cle_relance_auto(e, seuil) not in cles_deja_envoyees]
-    return resultat
-
-def executer_relances_auto(df_rapports_src: pd.DataFrame) -> dict:
-    """Envoie automatiquement les relances J-30 et J-15 aux destinataires configurés.
-    Retourne un résumé {date, statut, envois:[(seuil, nb_echeances, nb_ok, nb_ko)]}."""
-    resume = {"date": datetime.datetime.now(TZ).strftime("%d/%m/%Y %H:%M"), "statut": "", "envois": []}
-    actif, destinataires = _config_relances_auto()
-    if not actif:
-        resume["statut"] = "Relances automatiques désactivées (secrets.toml : [notifications] auto_actif)."
-        return resume
-    if not destinataires:
-        resume["statut"] = "Aucun destinataire valide dans secrets.toml ([notifications] destinataires)."
-        return resume
-    if df_rapports_src is None or df_rapports_src.empty:
-        resume["statut"] = "Aucune donnée de rapports disponible."
-        return resume
-
-    df_cal = construire_calendrier_controle(df_rapports_src)
-    echeances = extraire_echeances_proches(df_cal, jours_horizon=max(SEUILS_RELANCE_AUTO))
-    if not echeances:
-        resume["statut"] = "Aucune échéance en retard ou sous 30 jours."
-        return resume
-
-    cles = lire_cles_relances_auto()
-    if cles is None and _creer_onglet_relances_auto():
-        cles = lire_cles_relances_auto()
-    if cles is None:
-        resume["statut"] = f"Onglet « {ONGLET_RELANCES_AUTO} » introuvable ou illisible : aucun envoi (anti-doublon)."
-        return resume
-
-    par_seuil = repartir_echeances_par_seuil(echeances, cles)
-    if not any(par_seuil.values()):
-        resume["statut"] = "Relances J-30 / J-15 déjà envoyées : rien de nouveau."
-        return resume
-
-    for seuil in sorted(par_seuil.keys(), reverse=True):
-        liste = par_seuil[seuil]
-        if not liste:
-            continue
-        corps = construire_message_relance(liste, seuil=seuil)
-        sujet = f"Relance automatique J-{seuil} — Echéances de contrôle réglementaire"
-        nb_ok = nb_ko = 0
-        for dest in destinataires:
-            ok_env, _err = envoyer_email(dest, sujet, corps)
-            nb_ok += 1 if ok_env else 0
-            nb_ko += 0 if ok_env else 1
-        resume["envois"].append((seuil, len(liste), nb_ok, nb_ko))
-        if nb_ok:  # mémorisé seulement si au moins un e-mail est parti (sinon nouvel essai au prochain chargement)
-            date_env = datetime.datetime.now(TZ).strftime("%d/%m/%Y %H:%M:%S")
-            sheets_append_multiple(ONGLET_RELANCES_AUTO,
-                                   [[_cle_relance_auto(e, seuil), seuil, date_env, nb_ok] for e in liste])
-            journaliser_action("système", f"Relance automatique J-{seuil}", f"{len(liste)} échéance(s) → {nb_ok} destinataire(s)")
-    resume["statut"] = "Relances envoyées."
-    return resume
-
 def lire_exigences():
     """Lit l'onglet Exigences."""
     return sheets_lire("Exigences", "A:F")
@@ -2883,15 +2838,6 @@ if acces_autorise and email_actif:
         mettre_a_jour_presence(email_actif)
         st.session_state.last_heartbeat=now_ts
     st.markdown("""<script>setTimeout(function(){window.parent.document.querySelector('[data-testid="stApp"]').click();},30000);</script>""",unsafe_allow_html=True)
-
-    # ---- Relances automatiques J-30 / J-15 (une vérification par jour et par session ouverte) ----
-    _aujourdhui_iso = datetime.date.today().isoformat()
-    if st.session_state.get("relances_auto_date") != _aujourdhui_iso:
-        st.session_state.relances_auto_date = _aujourdhui_iso
-        try:
-            st.session_state.relances_auto_resume = executer_relances_auto(df_rapports)
-        except Exception as _e_auto:
-            st.session_state.relances_auto_resume = {"date": "", "statut": f"Erreur : {_e_auto}", "envois": []}
 
 # ==========================================
 # CONTENU PRINCIPAL
@@ -3436,6 +3382,14 @@ if acces_autorise:
                 elif evenements and jour_sel is None:
                     st.info("💡 Cliquez sur un jour coloré du calendrier pour voir les détails du contrôle.")
 
+                # ---- GRILLE MENSUELLE DES CONTRÔLES (mois affiché dans le calendrier) ----
+                st.markdown(f"<br><p style='font-size:1.2rem;font-weight:700;color:#0F172A;'>🗂️ Grille des contrôles — {MOIS_FR[m_view]} {a_view}</p>",unsafe_allow_html=True)
+                if col_site_r:
+                    st.markdown(construire_grille_mensuelle(df_show_filtre,col_site_r[0],col_ins_r[0],a_view,m_view,f_ech_site,f_ech_ins),unsafe_allow_html=True)
+                    st.caption("Case colorée = jour de contrôle (à partir de la prochaine échéance, selon le nombre de jours). Gris = dimanche, bleu clair = aujourd'hui.")
+                else:
+                    st.warning("Colonne « Site » introuvable : la grille ne peut pas être affichée.")
+
 
 # ------------------------------------------------------------------------------
 # BLOC 3 — UI Streamlit (à insérer dans `with tab_exigences:`)
@@ -3529,21 +3483,7 @@ if acces_autorise:
                 st.markdown("<br><hr style='border-color:#E2E8F0;'>",unsafe_allow_html=True)
                 st.markdown("<br>",unsafe_allow_html=True)
                 st.markdown("### 📧 Relance des échéances")
-                st.caption("🤖 Envoi automatique : un e-mail récapitulatif à **J-30**, puis un second à **J-15** avant chaque échéance "
-                           "(vérifié à la première ouverture de l'application chaque jour, sans doublon). "
-                           "Le bouton ci-dessous permet un envoi manuel à tout moment.")
-                _resume_auto = st.session_state.get("relances_auto_resume")
-                if _resume_auto:
-                    _detail = " · ".join(f"J-{sz} : {ne} échéance(s) → {ok} envoi(s)" + (f", {ko} échec(s)" if ko else "")
-                                          for sz, ne, ok, ko in _resume_auto.get("envois", []))
-                    st.info(f"Dernière vérification automatique ({_resume_auto.get('date','')}) : {_resume_auto.get('statut','')}"
-                            + (f" {_detail}" if _detail else ""))
-                with st.expander("📜 Historique des relances automatiques envoyées"):
-                    _hist = sheets_lire(ONGLET_RELANCES_AUTO, "A:D")
-                    if _hist.empty:
-                        st.caption("Aucune relance automatique envoyée pour l'instant.")
-                    else:
-                        st.dataframe(_hist.iloc[::-1], use_container_width=True, hide_index=True)
+                st.caption("Envoie un e-mail récapitulatif des contrôles en retard ou à venir sous 30 jours. ")
                 df_calendrier_relance = construire_calendrier_controle(df_rapports)
                 echeances_proches = extraire_echeances_proches(df_calendrier_relance, jours_horizon=30)
                 if echeances_proches:
@@ -3577,7 +3517,7 @@ if acces_autorise:
 
     # ---- ONGLET EXIGENCES ----
     with tab_exigences:
-        st.markdown("<p style='font-size:1.2rem;font-weight:700;color:#0F172A;margin-bottom:15px;'>📌 Exigences réglementaires</p>", unsafe_allow_html=True)
+        st.markdown("<br><p style='font-size:1.2rem;font-weight:700;color:#0F172A;margin-bottom:15px;'>📌 Exigences réglementaires</p>", unsafe_allow_html=True)
 
         df_exig = lire_exigences()
 
@@ -4771,7 +4711,7 @@ if acces_autorise:
     # ---- ONGLET 4 : KPI (Visiteur — vue simplifiée en lecture seule) ----
     if tab_kpi and role=="Visiteur":
         with tab_kpi:
-            st.markdown("<p style='font-size:1.2rem;font-weight:700;color:#1E3A8A;'>📊 Actions de contrôle par nature</p>",unsafe_allow_html=True)
+            st.markdown("<br><p style='font-size:1.2rem;font-weight:700;color:#1E3A8A;'>📊 Actions de contrôle par nature</p>",unsafe_allow_html=True)
 
             with st.spinner("Chargement des actions par nature..."):
                 df_nature_v = lire_points_reserve_nature()
